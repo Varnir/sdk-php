@@ -643,7 +643,8 @@ final class NodeRead
 
             return;
         }
-        $out .= CanonicalJson::encode($value);
+        // As the double JSON.parse gives: the encoder refuses an int past 2^53 that a double cannot hold.
+        $out .= CanonicalJson::encode(is_int($value) ? (float) $value : $value);
     }
 
     /**
@@ -740,7 +741,7 @@ final class NodeRead
     /**
      * JSON with object keys sorted (by UTF-16 code unit) at every level,
      * arrays kept in order, no whitespace, scalars as JSON.stringify writes
-     * them. Takes an ordered JsonObject, a stdClass (a decoded object), a
+     * them (an integer past 2^53 as the nearest double). Takes an ordered JsonObject, a stdClass (a decoded object), a
      * list, or an associative array; an EMPTY array is a list, so decode with
      * objects when `{}` must stay `{}`.
      */
@@ -761,7 +762,8 @@ final class NodeRead
             }
             $entries = $value;
         } else {
-            return $value;
+            // As in writeCanonical: an integer is written as the double JSON.parse gives.
+            return is_int($value) ? (float) $value : $value;
         }
 
         if ($entries === []) {

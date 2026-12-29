@@ -129,15 +129,18 @@ trait Exchange
             ->set('orderHash', $signed->orderHash);
 
         $accepted = false;
+        $unanswered = false;
         $reasons = [];
         $planLimit = null;
         $gated = null;
         foreach ($this->gateway->postToAll('/order', CanonicalJson::encode($body)) as $answer) {
             if ($answer === null) {
+                $unanswered = true;
                 $reasons[] = 'a gateway did not answer';
                 continue;
             }
-            if (is_array($answer) && ($answer['status'] ?? null) === 'fail') {
+            $status = is_array($answer) ? ($answer['status'] ?? null) : null;
+            if ($status === 'fail') {
                 // The gateway's open-orders plan cap: the account's, not this
                 // gateway's, so every gateway would say the same.
                 $refusal = PlanLimits::parse($answer);
@@ -157,19 +160,35 @@ trait Exchange
                 $reasons[] = (string) ($answer['error'] ?? 'order rejected');
                 continue;
             }
+            if ($status !== 'ok') {
+                // A proxy's error page, say: the gateway behind it may have booked the order.
+                $unanswered = true;
+                $reasons[] = 'a gateway gave no readable answer';
+                continue;
+            }
             $accepted = true;
         }
 
         if (!$accepted) {
-            if ($planLimit !== null) {
-                throw new VarnirException(ErrorCode::PlanLimit, $planLimit['error'], planLimit: $planLimit);
+            if ($reasons === []) {
+                throw new VarnirException(ErrorCode::NodeUnreachable, 'no gateway to post the order to', retryable: true);
             }
-            if ($gated !== null) {
-                throw new VarnirException(ErrorCode::TreasuryGated, $gated);
+            $refusal = match (true) {
+                $planLimit !== null => new VarnirException(ErrorCode::PlanLimit, $planLimit['error'], planLimit: $planLimit),
+                $gated !== null => new VarnirException(ErrorCode::TreasuryGated, $gated),
+                default => null,
+            };
+            if ($unanswered) {
+                // One of them may have booked it, whatever the others said; placing it again signs a second order.
+                throw new VarnirException(
+                    ErrorCode::NodeUnreachable,
+                    'the order may be resting: not every gateway answered. Check your open orders before placing it again. ' . implode('; ', $reasons),
+                    previous: $refusal,
+                );
             }
-            throw new VarnirException(
+            throw $refusal ?? new VarnirException(
                 ErrorCode::ContractRejected,
-                'no gateway accepted the order. ' . implode('; ', $reasons)
+                'no gateway accepted the order. ' . implode('; ', $reasons),
             );
         }
     }
@@ -245,7 +264,7 @@ trait Exchange
             $taker->set('minReceive', $minReceive);
         }
 
-        return $this->submit(Transactions::fill(
+        $umid = $this->submit(Transactions::fill(
             $taker,
             $signed->maker(),
             $signed->order,
@@ -254,6 +273,11 @@ trait Exchange
             $this->namespace,
             $this->expire(),
         ));
+        if ($umid === '') {
+            throw new VarnirException(ErrorCode::OutcomeUnknown, 'The ledger accepted the fill but returned no transaction id to track it by.');
+        }
+
+        return $umid;
     }
 
     /**
@@ -551,7 +575,9 @@ trait Exchange
                 // under us between the book read and this fill - the book
                 // can lag the on-ledger marker. Branch on the stable code
                 // rather than on the message text; any other error is real.
-                if ($e->errorCode === ErrorCode::AlreadySettled) {
+                // After a lost reply it can be OUR fill that settled the
+                // order, so the next one would be a second payment: rethrow.
+                if ($e->errorCode === ErrorCode::AlreadySettled && !$e->afterTransportFailure) {
                     $sawRaced = true;
                     continue;
                 }

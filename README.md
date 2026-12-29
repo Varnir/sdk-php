@@ -187,6 +187,23 @@ transaction's bytes to another node. When `afterTransportFailure` is
 rejection's outcome should be treated as unknown rather than a clean
 refusal safe to edit and retry.
 
+The flag is also `true`, with no transport failure, for an answer that does
+not say whether the transaction committed: `Result not confirmed`,
+`Transaction Expired`, `Transaction Exists`, `Could not check whether ...`, no
+commits with no errors, or a reply with no `$summary`. `umid` is the
+transaction to look up, when the answer names it, and `errors` is every
+error the node gave. Check the ledger before sending again.
+
+`retryable` on an error means the same call may be made again without checking
+anything. It is true on `NODE_UNREACHABLE` from a read, or before anything was
+sent. It is false when a write was submitted and nobody answered: a node may
+have committed it, and calling again signs a new transaction, which can pay
+twice. Check your balance or the ledger first. Three writes stay `true`,
+because repeating them is safe: `onboard`, `leaveTenant`, and
+`createInvoice` with a retry token (`fixedExpireAt`). An error raised after the
+call claimed a wallet is never retryable and names it in `walletId`: use that
+wallet, do not claim another.
+
 ## Paying as a tenant member: `tenant`
 
 An identity that joined a tenant (in the tenant's `membership` signing mode)

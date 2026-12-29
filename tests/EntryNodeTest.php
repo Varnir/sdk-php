@@ -196,7 +196,7 @@ final class EntryNodeTest extends TestCase
         }
     }
 
-    public function testTransactionExistsOnTheFirstSendIsAnOrdinaryRefusal(): void
+    public function testTransactionExistsOnTheFirstSendIsAnUnknownOutcomeToo(): void
     {
         $stub = new EntryStub([['commit' => 0, 'errors' => ['Transaction Exists']]]);
 
@@ -204,7 +204,7 @@ final class EntryNodeTest extends TestCase
             $this->nodes($stub)->submitEnvelopeAtEntry($this->envelope(), str_repeat('c', 64));
             self::fail('expected a refusal');
         } catch (VarnirException $e) {
-            self::assertFalse($e->afterTransportFailure);
+            self::assertTrue($e->afterTransportFailure);
         }
     }
 

@@ -323,7 +323,8 @@ final class Client
             if ($e->errorCode === ErrorCode::AlreadySettled) {
                 return $client;
             }
-            throw $e;
+            // Onboarding the same key again returns the identity it already made.
+            throw $e->repeatSafe(true);
         }
 
         // The id is computed rather than read back, which is what made the

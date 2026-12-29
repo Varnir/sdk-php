@@ -154,6 +154,56 @@ final class InvoiceNewWalletsTest extends TestCase
         $this->assertSame(['W-SEP', 'W-NILE'], array_map(static fn (VarnirWallet $w): string => $w->id, $invoice['wallets']));
     }
 
+    /** The wallets are assigned (committed) but never reach the index: the same call again would claim others. */
+    public function testAnIndexTimeoutAfterTheWalletsWereAssignedIsNotRetryableAndNamesTheWallet(): void
+    {
+        $recorder = $this->recorder();
+        $recorder->responses['/users/' . self::IDENTITY . '/wallets'] = '[]';
+        $client = $this->client($recorder);
+        InvoiceWorld::tune($client, ['walletIndexTimeoutSeconds' => 0]);
+        foreach ([
+            static fn () => $client->createWallet('sep'),
+            static fn () => $client->createScannerInvoice([], 'x', '1', 'USDT', newWallets: ['chains' => ['sep', 'niles']]),
+        ] as $i => $call) {
+            try {
+                $call();
+                self::fail('expected the index wait to time out');
+            } catch (VarnirException $e) {
+                self::assertSame(ErrorCode::NodeUnreachable, $e->errorCode, $e->getMessage());
+                self::assertFalse($e->retryable);
+                self::assertSame('W-SEP', $e->walletId);
+                self::assertSame($i === 1, str_contains($e->getMessage(), 'W-NILE'), 'every assigned wallet is named');
+            }
+        }
+        self::assertSame([], $recorder->invoiceBodies());
+    }
+
+    /** The invoice request itself is lost after the wallets were assigned. */
+    public function testALostInvoiceRequestAfterTheWalletsWereAssignedNamesTheWallet(): void
+    {
+        $recorder = $this->recorder();
+        unset($recorder->responses['/api/invoices']);
+        try {
+            $this->client($recorder)->createScannerInvoice([], 'x', '1', newWallets: ['chains' => ['sep']]);
+            self::fail('expected a VarnirException');
+        } catch (VarnirException $e) {
+            self::assertSame([ErrorCode::NodeUnreachable, false, 'W-SEP'], [$e->errorCode, $e->retryable, $e->walletId]);
+        }
+    }
+
+    /** The scanner answered, but with no invoice in it. */
+    public function testAnAnswerWithNoInvoiceNamesTheWallet(): void
+    {
+        $recorder = $this->recorder();
+        $recorder->responses['/api/invoices'] = '{}';
+        try {
+            $this->client($recorder)->createScannerInvoice([], 'x', '1', newWallets: ['chains' => ['sep']]);
+            self::fail('expected a VarnirException');
+        } catch (VarnirException $e) {
+            self::assertSame([ErrorCode::ContractRejected, false, 'W-SEP'], [$e->errorCode, $e->retryable, $e->walletId]);
+        }
+    }
+
     public function testTwoChainsAreAssignedInOneLedgerTransaction(): void
     {
         $recorder = $this->recorder();

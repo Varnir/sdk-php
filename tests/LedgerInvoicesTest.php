@@ -2111,13 +2111,13 @@ final class LedgerInvoicesTest extends TestCase
         self::assertSame([self::W3, ['niles'], 1], [$inv->walletId, $this->w->claimed, count($this->w->sent)]);
     }
 
-    public function testM1AClaimedWalletThatStaysInvisibleIsRetryableByWalletIdNeverClaimedAgain(): void
+    public function testM1AClaimedWalletThatStaysInvisibleIsNotRetryableAndNamesTheWallet(): void
     {
         $this->w->list();
         $this->w->lagOwner[self::W3] = 99;
         $e = $this->createFails(['newWallet' => true]);
         self::assertSame(ErrorCode::OutcomeUnknown, $e->errorCode);
-        self::assertTrue($e->retryable);
+        self::assertFalse($e->retryable, 'the same call again claims another wallet');
         self::assertSame(self::W3, $e->walletId);
         self::assertSame([], $this->w->sent);
         self::assertSame(['niles'], $this->w->claimed);

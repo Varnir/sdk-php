@@ -222,9 +222,17 @@ final class Errors
         return ErrorCode::ContractRejected;
     }
 
-    /** Builds an exception from a ledger rejection string. */
-    public static function fromRejection(string $message, bool $afterTransportFailure = false): VarnirException
-    {
+    /**
+     * Builds an exception from a ledger rejection string.
+     *
+     * @param list<string> $errors
+     */
+    public static function fromRejection(
+        string $message,
+        bool $afterTransportFailure = false,
+        ?string $umid = null,
+        array $errors = [],
+    ): VarnirException {
         $code = self::classifyRejection($message);
         $prior = $code === ErrorCode::RepeatPayment ? self::parseRepeatRefusal($message) : null;
         $successor = $code === ErrorCode::IdentityRecovered ? self::parseRecoveredIdentity($message) : null;
@@ -241,6 +249,52 @@ final class Errors
             afterTransportFailure: $afterTransportFailure,
             newIdentity: $successor,
             holdUntil: $heldUntil,
+            umid: $umid,
+            errors: $errors,
         );
+    }
+
+    /**
+     * The rejection for a node's answer in which nothing committed.
+     *
+     * Every error is read: an undecided one is the message wherever it is in
+     * the list, so the code is never that of the refusal beside it (a caller
+     * would act on that). The one exception is onboarding's "Stream Name
+     * Exists": that name is taken whatever became of this transaction.
+     *
+     * The undecided texts are the entry node's own, and anchored: a contract's
+     * refusal that merely quotes one of them is still a refusal.
+     *
+     * @internal
+     */
+    public static function rejectionOf(mixed $answer, bool $hadTransportFailure): VarnirException
+    {
+        $summary = is_array($answer) ? ($answer['$summary'] ?? null) : null;
+        $listed = is_array($summary) ? ($summary['errors'] ?? null) : null;
+        $errors = array_map(
+            static fn (mixed $e): string => is_string($e) ? $e : ($e === null ? '' : (string) json_encode($e)),
+            is_array($listed) && array_is_list($listed) ? $listed : [],
+        );
+
+        $notConfirmed = '/^Result not confirmed\b/';
+        $undecided = '/^(Transaction (Expired|Exists)\b|Could not check whether [0-9a-f]{64} was already accepted\b)/';
+        $found = array_values(preg_grep($notConfirmed, $errors) ?: preg_grep($undecided, $errors) ?: [])[0] ?? null;
+        if ($found !== null) {
+            // The umid the node resent the transaction under, when it says so.
+            $named = preg_match('/\(resent as ([0-9a-f]{64})\)\z/', $found, $m) === 1
+                || preg_match('/([0-9a-f]{64})/', $found, $m) === 1;
+            $exists = array_values(preg_grep('/Stream Name Exists/i', $errors) ?: [])[0] ?? $found;
+
+            return self::fromRejection($exists, true, $named ? $m[1] : null, $errors);
+        }
+        if ($errors !== []) {
+            return self::fromRejection(implode('; ', $errors), $hadTransportFailure, null, $errors);
+        }
+
+        $message = is_array($summary)
+            ? 'the ledger answered no commits and no errors: the outcome is unknown'
+            : 'the node answered without a result (' . substr((string) json_encode($answer), 0, 200) . '): the outcome is unknown';
+
+        return self::fromRejection($message, true, null, [$message]);
     }
 }

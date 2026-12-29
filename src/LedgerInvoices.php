@@ -424,10 +424,16 @@ trait LedgerInvoices
                 $claimed = true;
             }
         } catch (VarnirException $error) {
-            if ($claimedIds !== [] && $error->walletId === null) {
+            if ($claimedIds !== []) {
                 // This call claimed a wallet: say which, so the caller can look at it (and pass it
-                // as walletId).
-                $error->walletId = $claimedIds[count($claimedIds) - 1];
+                // as walletId). The same call again would claim another.
+                $error->walletId ??= $claimedIds[count($claimedIds) - 1];
+                $error->retryable = false;
+            }
+            if ($fixedExpireAt !== null) {
+                // The retry token makes the same call safe to repeat: it finds the first call's
+                // invoice, and never claims again.
+                $error->repeatSafe(true);
             }
             throw $error;
         }
@@ -1677,7 +1683,6 @@ trait LedgerInvoices
                     ErrorCode::OutcomeUnknown,
                     "The wallet this call claimed ({$cand->id}) is not yet visible as yours on the ledger nodes. "
                     . self::signedNote(['signedAny' => $signedAny]) . ' Retry with walletId set to it: never claim again.',
-                    retryable: true,
                     walletId: $cand->id,
                 );
             }

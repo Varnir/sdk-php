@@ -18,8 +18,14 @@ class VarnirException extends RuntimeException
     public function __construct(
         public readonly ErrorCode $errorCode,
         string $message,
-        /** True when the same call may later succeed - transport failures only. */
-        public readonly bool $retryable = false,
+        /**
+         * True when the same call may be made again without checking
+         * anything: a read nobody answered, or a failure before anything was
+         * sent. False on NODE_UNREACHABLE from a submitted write: a node may
+         * have committed it and lost the reply, and calling again signs a
+         * new transaction, which can pay twice.
+         */
+        public bool $retryable = false,
         /**
          * Set only when $errorCode is ErrorCode::RepeatPayment: the prior
          * payment's umid and ISO time, parsed from the refusal message.
@@ -37,6 +43,12 @@ class VarnirException extends RuntimeException
          * duplicate or a now-stale stream position - the money may already
          * have moved. A caller must then treat the outcome as unknown, not
          * as a clean refusal it can edit and retry.
+         *
+         * Also true, with no transport failure, for an answer that does not
+         * say whether the transaction committed: "Result not confirmed",
+         * "Transaction Expired", "Transaction Exists", "Could not check
+         * whether ...", no commits with no errors, or a reply with no
+         * `$summary`.
          */
         public readonly bool $afterTransportFailure = false,
         /**
@@ -72,8 +84,8 @@ class VarnirException extends RuntimeException
          */
         public readonly ?string $nextFreeAmount = null,
         /**
-         * Set by Client::createInvoice when the call claimed a wallet before it failed: its
-         * stream id, so the caller can pass it as `walletId` on the retry (a retry never claims).
+         * The wallet this call claimed before it failed: it belongs to the identity, so use it
+         * (createInvoice: as `walletId` on the retry), do not claim another.
          */
         public ?string $walletId = null,
         /**
@@ -82,8 +94,35 @@ class VarnirException extends RuntimeException
          * expired now: that invoice's ledger id (a new invoice needs a new fixedExpireAt).
          */
         public readonly ?string $invoiceId = null,
+        /**
+         * The transaction to look up, when an undecided answer names it (the
+         * new umid when the node resent it under one). Not finding it does
+         * not prove that nothing committed.
+         */
+        public readonly ?string $umid = null,
+        /**
+         * Every error the node gave with a rejection, in its order.
+         *
+         * @var list<string>
+         */
+        public readonly array $errors = [],
     ) {
         parent::__construct($errorCode->value . ': ' . $message, 0, $previous);
+    }
+
+    /**
+     * Sets $retryable on a transport failure, for the callers that know
+     * whether repeating the call is safe. Any other error is unchanged.
+     *
+     * @internal
+     */
+    public function repeatSafe(bool $safe): static
+    {
+        if ($this->errorCode === ErrorCode::NodeUnreachable) {
+            $this->retryable = $safe;
+        }
+
+        return $this;
     }
 
     public function isPolicy(): bool

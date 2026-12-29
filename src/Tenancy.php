@@ -68,7 +68,8 @@ trait Tenancy
             if (preg_match('/holds no membership record: there is nothing to leave/', $e->getMessage()) === 1) {
                 return ['umid' => null, 'alreadyLeft' => true];
             }
-            throw $e;
+            // Leaving again after a leave that did land answers alreadyLeft.
+            throw $e->repeatSafe(true);
         }
         if ($response['umid'] === '') {
             throw new VarnirException(ErrorCode::OutcomeUnknown, 'The ledger accepted the leave but returned no transaction id to track it by.');

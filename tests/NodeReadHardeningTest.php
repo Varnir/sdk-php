@@ -267,6 +267,18 @@ final class NodeReadHardeningTest extends TestCase
         self::assertFalse($this->agrees($r('9007199254740994'), $r('9007199254740992')), 'different doubles stay different');
     }
 
+    public function testCanonicalJsonWritesAnIntegerAsTheComparisonDoes(): void
+    {
+        $write = new \ReflectionMethod(NodeRead::class, 'writeCanonical');
+        foreach ([0, -7, 9007199254740991, 9007199254740993, -9007199254740993, PHP_INT_MAX] as $int) {
+            $state = (object) ['n' => $int, 'list' => [$int]];
+            $out = '';
+            $write->invokeArgs(null, [&$out, $state, 1]);
+            self::assertSame($out, NodeRead::canonicalJson($state));
+        }
+        self::assertSame('9007199254740992', NodeRead::canonicalJson(9007199254740993));
+    }
+
     public function testReturnedDocumentCarriesTheAgreedDouble(): void
     {
         $r = static fn (string $n): string => self::reply(self::ID, ',"n":' . $n);

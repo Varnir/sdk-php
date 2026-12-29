@@ -73,7 +73,7 @@ final class TransportTest extends TestCase
             $this->fail('expected a transport failure');
         } catch (VarnirException $e) {
             $this->assertSame(ErrorCode::NodeUnreachable, $e->errorCode);
-            $this->assertTrue($e->retryable);
+            $this->assertFalse($e->retryable, 'it may have committed, and calling again signs a new transaction');
         }
     }
 

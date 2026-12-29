@@ -106,7 +106,7 @@ class Transport extends HttpTransport
             }
 
             $decoded = json_decode($raw, true);
-            if (!is_array($decoded)) {
+            if (json_last_error() !== JSON_ERROR_NONE) {
                 // Unreadable/non-JSON body: also a transport failure. A
                 // non-2xx status with a VALID JSON body is not this branch -
                 // request() already returns that body regardless of status,
@@ -116,20 +116,15 @@ class Transport extends HttpTransport
                 continue;
             }
 
-            $summary = $decoded['$summary'] ?? [];
-            if ((int) ($summary['commit'] ?? 0) > 0) {
+            $summary = is_array($decoded) ? ($decoded['$summary'] ?? null) : null;
+            if (is_array($summary) && (int) ($summary['commit'] ?? 0) > 0) {
                 return ['umid' => (string) ($decoded['$umid'] ?? ''), 'raw' => $decoded];
             }
 
             // Committed nothing. NOW the errors array is the explanation, and
             // the node has given a real answer - so stop walking rather than
             // asking another node and getting the same refusal.
-            $errors = $summary['errors'] ?? [];
-            $message = is_array($errors) && $errors !== []
-                ? implode('; ', array_map('strval', $errors))
-                : 'the ledger committed nothing and gave no reason';
-
-            throw Errors::fromRejection($message, $hadTransportFailure);
+            throw Errors::rejectionOf($decoded, $hadTransportFailure);
         }
 
         throw new VarnirException(
@@ -140,7 +135,8 @@ class Transport extends HttpTransport
                 count($this->nodes),
                 $lastError ?? 'unknown'
             ),
-            retryable: true,
+            // Any of them may have committed it and lost the reply.
+            retryable: !$hadTransportFailure,
         );
     }
 
@@ -154,10 +150,8 @@ class Transport extends HttpTransport
      * identical signed bytes are sent again after a jittered wait, at most
      * $attempts sends in all, then the refusal is thrown as it is. Resending
      * is safe: a refused transaction did not commit, and the ledger dedupes a
-     * resend of one that did by umid ("Transaction Exists"). That answer on a
-     * resend is marked an unknown outcome (afterTransportFailure), never a
-     * clean refusal: the first send may have committed after all. A refusal
-     * after a transport failure is never retried.
+     * resend of one that did by umid ("Transaction Exists"). An unknown outcome
+     * (afterTransportFailure, which includes that answer) is never retried.
      *
      * @param callable(int): void|null $sleepMs replaces the wait (tests)
      * @param callable(): float|null $random replaces the jitter source (tests), in [0, 1)
@@ -186,9 +180,6 @@ class Transport extends HttpTransport
                 }
                 $prefix = $e->errorCode->value . ': ';
                 $message = str_starts_with($e->getMessage(), $prefix) ? substr($e->getMessage(), strlen($prefix)) : $e->getMessage();
-                if ($attempt > 1 && str_contains($message, 'Transaction Exists')) {
-                    throw Errors::fromRejection($message, true);
-                }
                 $retry = !$e->afterTransportFailure && EntryNode::isLockRefusal($message) && $attempt < $attempts;
                 if (!$retry) {
                     throw $e;

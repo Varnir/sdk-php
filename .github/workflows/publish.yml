@@ -1,0 +1,33 @@
+# Test the PHP package when a v* tag is pushed. Nothing is published:
+# Packagist reads this repository's tags.
+#
+# This repository is a one-way export from the Varnir monorepo: this file is
+# written by the export, and the monorepo's sync workflow pushes the tag.
+#
+# Set up once, by a person: on packagist.org, Submit -> the repository URL
+# https://github.com/Varnir/sdk-php (package name varnir/sdk, from
+# composer.json), then turn on the GitHub hook Packagist offers so new tags
+# are picked up.
+name: Release check
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl
+          coverage: none
+      - run: composer install --no-interaction --no-progress -q && vendor/bin/phpunit --exclude-filter NodeRead

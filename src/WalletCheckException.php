@@ -21,8 +21,7 @@ namespace Varnir;
  *
  * `retryable` is true for 'same-ref' and 'later': it means "retry with the
  * same ref (or after the wait)", which the ref makes safe. VarnirException's
- * own rule (NODE_UNREACHABLE only) is about resending signed bytes, which this
- * is not.
+ * own rule is about calls that carry no ref.
  */
 class WalletCheckException extends VarnirException
 {

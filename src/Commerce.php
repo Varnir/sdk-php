@@ -99,18 +99,25 @@ trait Commerce
             $body->set('newWallets', true);
         }
 
-        [$privateKey, $publicKey] = $this->signingKeyForApi();
-        $response = $this->requireApi('createScannerInvoice')->signed(
-            'POST',
-            '/api/invoices',
-            ApiTransport::TAG_CREATE_INVOICE,
-            CanonicalJson::encode($body),
-            $publicKey,
-            $privateKey,
-        );
-
-        if (!is_array($response) || !isset($response['id'])) {
-            throw new VarnirException(ErrorCode::ContractRejected, 'creating the invoice returned no invoice');
+        try {
+            [$privateKey, $publicKey] = $this->signingKeyForApi();
+            $response = $this->requireApi('createScannerInvoice')->signed(
+                'POST',
+                '/api/invoices',
+                ApiTransport::TAG_CREATE_INVOICE,
+                CanonicalJson::encode($body),
+                $publicKey,
+                $privateKey,
+            );
+            if (!is_array($response) || !isset($response['id'])) {
+                throw new VarnirException(ErrorCode::ContractRejected, 'creating the invoice returned no invoice');
+            }
+        } catch (VarnirException $e) {
+            if ($created !== null) {
+                $e->walletId ??= $created[0]->id;
+            }
+            // It may have been created; the same call again creates a second one.
+            throw $e->repeatSafe(false);
         }
         if ($created !== null) {
             $response['wallets'] = $created;
@@ -155,9 +162,7 @@ trait Commerce
             static fn (string $chain): array => [$chain, $keyMethod],
             array_values($chains),
         ));
-        foreach ($wallets as $wallet) {
-            $this->waitForWalletIndex($wallet->id);
-        }
+        $this->waitForWalletIndex(array_map(static fn (VarnirWallet $wallet): string => $wallet->id, $wallets));
 
         return $wallets;
     }

@@ -91,7 +91,7 @@ trait Wallets
             // checks ownership against that index, which the gateway feeds
             // asynchronously - so a live ledger read would come back true
             // seconds before an invoice against this wallet stops failing.
-            $this->waitForWalletIndex($wallet->id);
+            $this->waitForWalletIndex([$wallet->id]);
         }
 
         return $wallet;
@@ -328,16 +328,25 @@ trait Wallets
         );
     }
 
-    /** Polls the index the invoice route itself checks, not something that resolves sooner. */
-    private function waitForWalletIndex(string $walletId, int $timeoutSeconds = 30): void
+    /** How long waitForWalletIndex waits. Private, so tests shorten it by reflection. */
+    private int $walletIndexTimeoutSeconds = 30;
+
+    /**
+     * Polls the index the invoice route itself checks, not something that resolves sooner.
+     *
+     * The assignment has committed by now, so a timeout is never retryable: the same call again
+     * would claim another wallet. It names the wallets instead.
+     *
+     * @param non-empty-list<string> $walletIds
+     */
+    private function waitForWalletIndex(array $walletIds): void
     {
-        $deadline = time() + $timeoutSeconds;
+        $deadline = time() + $this->walletIndexTimeoutSeconds;
         while (time() < $deadline) {
             try {
-                foreach ($this->listWallets() as $wallet) {
-                    if ($wallet->id === $walletId) {
-                        return;
-                    }
+                $indexed = array_map(static fn (VarnirWallet $wallet): string => $wallet->id, $this->listWallets());
+                if (array_diff($walletIds, $indexed) === []) {
+                    return;
                 }
             } catch (VarnirException) {
                 // A failed poll is not an answer; keep polling until the
@@ -348,9 +357,11 @@ trait Wallets
 
         throw new VarnirException(
             ErrorCode::NodeUnreachable,
-            "wallet {$walletId} was assigned on-chain but has not reached Varnir's wallet index after "
-            . "{$timeoutSeconds}s - the assignment committed, so this is an indexing delay, not a lost wallet",
-            retryable: true,
+            'wallet ' . implode(', ', $walletIds) . " was assigned on-chain but has not reached Varnir's wallet index after "
+            . "{$this->walletIndexTimeoutSeconds}s - the assignment committed, so this is an indexing delay, not a lost "
+            . 'wallet: use it, do not claim another',
+            retryable: false,
+            walletId: $walletIds[0],
         );
     }
 

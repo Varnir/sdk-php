@@ -661,7 +661,7 @@ final class RequestVectorsTest extends TestCase
             'getDeposit' => static fn () => $c->getDeposit(self::CHAIN, 'TXHASH123'),
             'getBalances' => static fn () => $c->getBalances(),
 
-            // Reads - gateway since #64
+            // Reads - from the gateway
             'listWallets' => static fn () => $c->listWallets(),
             'getWallet' => static function () use ($c, $r) {
                 // The one case that needs a wallet to exist: with an empty

@@ -28,7 +28,10 @@ trait OrderApprovals
      * When this client judged that no approval was needed but the gateways
      * refuse the order with APPROVAL_REQUIRED (state changed between the read
      * and the post, say), it raises THAT signed order for approval once and
-     * returns awaiting_approval. It does not retry again after that.
+     * returns awaiting_approval. It does not retry again after that. The same
+     * when one gateway asked for approval and another did not answer: the
+     * proposal names the same order, so it settles once whatever that one
+     * booked.
      */
     public function placeOrder(OrderLeg $give, OrderLeg $want, int $expireMs, ?string $salt = null): PlacedOrder
     {
@@ -41,6 +44,15 @@ trait OrderApprovals
         } catch (VarnirException $e) {
             if ($e->errorCode === ErrorCode::TreasuryGated) {
                 return $this->submitOrderProposal($signed);
+            }
+            $refusal = $e->getPrevious();
+            if ($refusal instanceof VarnirException && $refusal->errorCode === ErrorCode::TreasuryGated) {
+                try {
+                    return $this->submitOrderProposal($signed);
+                } catch (VarnirException $proposal) {
+                    // A refused proposal does not settle whether the order is on a book.
+                    throw $proposal->errorCode === ErrorCode::OutcomeUnknown ? $proposal : $e;
+                }
             }
             throw $e;
         }
