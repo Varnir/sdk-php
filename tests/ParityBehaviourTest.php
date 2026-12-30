@@ -591,6 +591,21 @@ final class ParityBehaviourTest extends TestCase
         $this->assertSame($future, $post['body']['$tx']['$i']['owner']['add']['expire']);
     }
 
+    public function testTheOwnerKeyCannotBeAddedAgainInAnyRole(): void
+    {
+        $http = $this->http([], [self::committed()]);
+        // OWNER_WIRE signs here; the identity is not its hash.
+        $signer = $this->client($http);
+        // The key the identity was computed from is the owner's, whichever key is signing.
+        $founder = $this->client($http, Keys::computeIdentity(self::PUBLIC_KEY));
+        foreach (['proposer', 'dual', 'verifier', 'readonly', 'offledger'] as $role) {
+            foreach ([[$signer, self::OWNER_WIRE], [$signer, strtoupper(substr(self::OWNER_WIRE, 2))], [$founder, self::PUBLIC_KEY]] as [$client, $key]) {
+                $this->assertRefuses(ErrorCode::Validation, fn () => $client->addKey($key, role: $role), 'own stake-100 owner key');
+            }
+        }
+        $this->assertSame([], $http->requests, 'nothing may be sent for a refused key');
+    }
+
     // ---- recovery and tenancy ------------------------------------------------------
 
     public function testTheRecoveryAndTenantMethodsNameTheContractIdTheyNeed(): void

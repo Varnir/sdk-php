@@ -1706,6 +1706,19 @@ final class Client
             $this->checkKeyExpire($expire, $onWire);
             $add['expire'] = $expire;
         }
+        // Adding a key that is already attached REPLACES it. Only the owner
+        // key can sign a key change, so the key signing this one is the
+        // owner's too.
+        if (
+            Keys::computeIdentity($onWire) === $this->identity
+            || LedgerKey::sameKey(Keys::onWirePublicKey(Signing::publicKeyFor($this->privateKey))[1], $onWire)
+        ) {
+            throw new VarnirException(
+                ErrorCode::Validation,
+                "addKey: that is this identity's own stake-100 owner key. Adding it would replace it with a lesser key, "
+                . 'and nothing could re-key the identity again.'
+            );
+        }
         // `periodCap` without `windowMs` is a cap with no window to be a cap
         // OVER. The contract stores restrictions verbatim, so such a rule is
         // written on-ledger and then never rate-limits anything - a spend
